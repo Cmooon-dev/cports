@@ -1,0 +1,14 @@
+diff --git a/tests/rename_flags_unsupported.cpp b/tests/rename_flags_unsupported.cpp
+index a37ee3970c..dabd2b1def 100644
+--- a/tests/rename_flags_unsupported.cpp
++++ b/tests/rename_flags_unsupported.cpp
+@@ -46,7 +46,8 @@
+   return real(sysno, args[0], args[1], args[2], args[3], args[4], args[5]);
+ }
+ 
+-extern "C" int renameat2(int oldfd, const char* _old, int newfd, const char* _new, unsigned int flags) noexcept {
++extern "C" int renameat2(int oldfd, const char* _old, int newfd, const char* _new, unsigned int flags)
++    noexcept(noexcept(::renameat2(0, nullptr, 0, nullptr, 0))) {
+   if (flags != 0) {
+     errno = flaggedRenameError(oldfd, newfd);
+     return -1;

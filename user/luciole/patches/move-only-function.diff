@@ -1,0 +1,102 @@
+diff --git a/compat/move_only_function.hpp b/compat/move_only_function.hpp
+new file mode 100644
+index 0000000..325a9c0
+--- /dev/null
++++ b/compat/move_only_function.hpp
+@@ -0,0 +1,77 @@
++// SPDX-License-Identifier: MIT
++//
++// Minimal std::move_only_function polyfill.
++//
++// libc++ does not implement P0288R9 std::move_only_function yet (it is still
++// missing in LLVM 23), while Luciole uses it for its job/worker plumbing.
++// This header provides a small self-contained implementation and is only used
++// when the standard library does not provide one itself.
++//
++// The implementation covers the subset of the interface Luciole relies on:
++// default construction, construction from a callable, move construction and
++// assignment, and invocation. Callables are stored by value and invoked as an
++// lvalue, which keeps mutable lambdas usable.
++
++#pragma once
++
++#include <version>
++
++#if !defined(__cpp_lib_move_only_function)
++
++#include <functional>
++#include <memory>
++#include <type_traits>
++#include <utility>
++
++namespace std {
++
++template <class Signature>
++class move_only_function;
++
++template <class R, class... Args>
++class move_only_function<R(Args...)> {
++  struct Target {
++    virtual ~Target() = default;
++    virtual R invoke(Args... args) = 0;
++  };
++
++  template <class F>
++  struct TargetImpl final : Target {
++    F callable;
++
++    template <class G>
++    explicit TargetImpl(G&& callable) : callable(std::forward<G>(callable)) {}
++
++    // The callable is invoked directly: libc++'s std::invoke goes through clang's
++    // __builtin_invoke, which fails to deduce the return type of some lambdas.
++    R invoke(Args... args) override { return callable(std::forward<Args>(args)...); }
++  };
++
++  std::unique_ptr<Target> m_target;
++
++public:
++  move_only_function() noexcept = default;
++
++  template <class F, class = std::enable_if_t<!std::is_same_v<std::decay_t<F>, move_only_function>>>
++  move_only_function(F&& callable)
++      : m_target(std::make_unique<TargetImpl<std::decay_t<F>>>(std::forward<F>(callable))) {}
++
++  move_only_function(const move_only_function&) = delete;
++  move_only_function& operator=(const move_only_function&) = delete;
++  move_only_function(move_only_function&&) noexcept = default;
++  move_only_function& operator=(move_only_function&&) noexcept = default;
++
++  template <class F, class = std::enable_if_t<!std::is_same_v<std::decay_t<F>, move_only_function>>>
++  move_only_function& operator=(F&& callable) {
++    m_target = std::make_unique<TargetImpl<std::decay_t<F>>>(std::forward<F>(callable));
++    return *this;
++  }
++
++  R operator()(Args... args) const { return m_target->invoke(std::forward<Args>(args)...); }
++
++  explicit operator bool() const noexcept { return m_target != nullptr; }
++};
++
++} // namespace std
++
++#endif // __cpp_lib_move_only_function
+diff --git a/meson.build b/meson.build
+index d71b2db..b81d2ab 100644
+--- a/meson.build
++++ b/meson.build
+@@ -54,6 +54,14 @@ if cpp.get_define('_LIBCPP_VERSION', prefix: '#include <version>') != ''
+   add_project_link_arguments('-lc++experimental', language: 'cpp')
+ endif
+ 
++# libc++ does not implement std::move_only_function (P0288R9) yet, so provide a
++# minimal polyfill unless the standard library provides one itself.
++add_project_arguments(
++  '-include',
++  meson.current_source_dir() / 'compat/move_only_function.hpp',
++  language: 'cpp',
++)
++
+ # Recent GLib headers use __COUNTER__, which clang 23 rejects as a C2y extension under
+ # -Wpedantic -Werror. lib/ adds GLib with -I and its own -Wpedantic after project arguments,
+ # so mark the GLib include directory as a system directory instead (-isystem wins over -I).
